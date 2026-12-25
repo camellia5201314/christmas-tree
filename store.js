@@ -61,3 +61,6 @@ export const bus = {
 export const ui = {
   toast: (msg, dur) => bus.emit("ui:toast", { msg, dur }),
 };
+
+// 捏合浏览照片为独立增强模块；延迟加载，不影响原有手势状态与主流程。
+import("./pinch-photo-browse.js");
