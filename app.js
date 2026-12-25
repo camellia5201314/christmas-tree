@@ -302,26 +302,71 @@ function setStatus(text, kind = "") {
   els.loadStatus.classList.toggle("is-error", kind === "error");
 }
 
-async function loadHandModel() {
-  setStatus("正在准备手势识别…");
-  const opts = (delegate) => ({
-    baseOptions: { modelAssetPath: "./hand_landmarker.task", delegate },
+/* --------------------- 模型资源来源：CDN 优先，本地回退 ---------------------
+   根因：GitHub Pages 在国内移动网络下载大文件很慢（实测约 30KB/s），
+   wasm（约 9.3MB）与手势模型（约 7.8MB）会长期“加载中”甚至中断。
+   jsDelivr 系列 CDN 实测快数十倍；逐级回退，最终仍回到仓库本地文件。
+   固定 commit 号，保证 jsDelivr 缓存稳定、不随 main 变化失效。 */
+const MODEL_TAG = "ee5e265";
+const MODEL_CDN_HOSTS = [
+  "https://fastly.jsdelivr.net",
+  "https://cdn.jsdelivr.net",
+  "https://gcore.jsdelivr.net",
+];
+const MODEL_WASM_PATHS = MODEL_CDN_HOSTS
+  .map((h) => `${h}/gh/camellia5201314/christmas-tree@${MODEL_TAG}/vendor/mediapipe/wasm`)
+  .concat("./vendor/mediapipe/wasm");
+const MODEL_TASK_PATHS = MODEL_CDN_HOSTS
+  .map((h) => `${h}/gh/camellia5201314/christmas-tree@${MODEL_TAG}/hand_landmarker.task`)
+  .concat("./hand_landmarker.task");
+
+async function resolveVisionFiles() {
+  let lastErr = null;
+  for (const base of MODEL_WASM_PATHS) {
+    try {
+      return await FilesetResolver.forVisionTasks(base);
+    } catch (e) {
+      lastErr = e;
+      console.warn("WASM 来源失败，尝试下一个", base, e);
+    }
+  }
+  throw lastErr;
+}
+
+async function createLandmarker(vision, delegate) {
+  const shared = {
     numHands: 2,
     runningMode: "VIDEO",
     minHandDetectionConfidence: 0.55,
     minHandPresenceConfidence: 0.55,
     minTrackingConfidence: 0.5,
-  });
-  try {
-    // 本地 WASM 目录；自动探测 SIMD 支持并加载对应文件
-    const vision = await FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm");
+  };
+  let lastErr = null;
+  for (const modelAssetPath of MODEL_TASK_PATHS) {
     try {
-      handLandmarker = await HandLandmarker.createFromOptions(vision, opts("GPU"));
+      return await HandLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath, delegate },
+        ...shared,
+      });
+    } catch (e) {
+      lastErr = e;
+      console.warn("模型来源失败，尝试下一个", modelAssetPath, e);
+    }
+  }
+  throw lastErr;
+}
+
+async function loadHandModel() {
+  setStatus("正在准备手势识别…");
+  try {
+    const vision = await resolveVisionFiles();
+    try {
+      handLandmarker = await createLandmarker(vision, "GPU");
     } catch (e) {
       console.warn("GPU 推理不可用，回退 CPU", e);
       // GPU 失败后需要重新获取 wasm 文件集，否则 GPU 上下文可能已污染
-      const visionCpu = await FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm");
-      handLandmarker = await HandLandmarker.createFromOptions(visionCpu, opts("CPU"));
+      const visionCpu = await resolveVisionFiles();
+      handLandmarker = await createLandmarker(visionCpu, "CPU");
     }
     modelOk = true;
     setStatus("手势识别已就绪 · 点击开启摄像头", "ready");
