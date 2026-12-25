@@ -1743,29 +1743,6 @@ textarea:focus {
   animation: none;
 }
 
-.load-retry {
-  display: none;
-  margin: 9px 0 0 12px;
-  padding: 7px 13px;
-  border: 1px solid rgba(226, 144, 138, 0.38);
-  border-radius: 999px;
-  background: rgba(202, 108, 108, 0.09);
-  color: rgba(244, 190, 184, 0.92);
-  font-family: var(--serif-zh);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  cursor: pointer;
-  transition: background 220ms ease, border-color 220ms ease, transform 220ms ease;
-}
-
-.load-retry.is-visible { display: inline-flex; }
-
-.load-retry:hover {
-  background: rgba(202, 108, 108, 0.16);
-  border-color: rgba(226, 144, 138, 0.65);
-  transform: translateY(-1px);
-}
-
 @keyframes loadBlink {
   0%, 100% { opacity: 0.25; transform: scale(0.7); }
   50% { opacity: 1; transform: scale(1); }
