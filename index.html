@@ -294,6 +294,31 @@
   <!-- ============ Toast ============ -->
   <div class="toast" id="toast"><span class="toast__star" id="toast-star">✦</span><span id="toast-text"></span></div>
 
+  <!-- ============ 手机 / 摄像头错误引导 ============ -->
+  <div class="camera-modal" id="camera-modal" hidden>
+    <div class="camera-modal__card" role="dialog" aria-modal="true" aria-labelledby="camera-modal-title" aria-describedby="camera-modal-message">
+      <div class="camera-modal__icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2.5 6.5h11.2l2.8 3.1V18a2 2 0 0 1-2 2H4.5a2 2 0 0 1-2-2V6.5z"/>
+          <path d="M15.5 10.5l5.5-3v9l-5.5-3"/>
+          <path d="M3 3l18 18"/>
+        </svg>
+      </div>
+      <h3 id="camera-modal-title">摄像头没有打开</h3>
+      <p id="camera-modal-message">浏览器没有返回可用画面。</p>
+      <ol class="camera-modal__steps" id="camera-modal-steps"></ol>
+      <div class="camera-modal__actions">
+        <button class="btn btn--primary" id="camera-retry" type="button">
+          <span class="btn__icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+          </span>
+          <span class="btn__copy"><b id="camera-retry-label">重新开启摄像头</b></span>
+        </button>
+        <button class="btn btn--ghost" id="camera-modal-demo" type="button">先进入漫游模式</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ============ 首次进入引导卡（只显示一次，可关闭） ============ -->
   <aside class="welcome-card" id="welcome-card" aria-label="新手引导">
     <button class="welcome-card__close" id="welcome-close" aria-label="关闭引导">×</button>
