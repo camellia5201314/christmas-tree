@@ -52,6 +52,7 @@ const els = {
   toast: $("toast"),
   toastText: $("toast-text"),
   toastStar: $("toast-star"),
+  modelRetry: $("model-retry"),
   dedicationName: $("dedication-name"),
   dedicationFoot: $("dedication-foot"),
   dedicationEdit: $("dedication-edit"),
@@ -73,9 +74,11 @@ const els = {
 
 /* --------------------- 状态 --------------------- */
 let handLandmarker = null;
-let modelResolve;
-const modelReady = new Promise((res) => { modelResolve = res; });
+let modelResolve = () => {};
+let modelReady = Promise.resolve(false);
 let modelOk = false;
+let modelLoading = false;
+let modelAttempt = 0;
 let stream = null;
 let loopRunning = false;
 let lastVideoTime = -1;
@@ -300,40 +303,99 @@ function setStatus(text, kind = "") {
   els.loadStatusText.textContent = text;
   els.loadStatus.classList.toggle("is-ready", kind === "ready");
   els.loadStatus.classList.toggle("is-error", kind === "error");
+  if (kind !== "error") els.loadStatus.removeAttribute("title");
+}
+
+function describeModelError(error) {
+  const raw = error?.message || error?.name || String(error || "未知错误");
+  const lower = raw.toLowerCase();
+  if (/failed to fetch|networkerror|load failed|timeout|abort|err_|network/i.test(lower)) {
+    return {
+      short: "模型下载失败，请切换网络后重试",
+      detail: `模型或识别引擎下载中断（${raw}）。请切换 Wi-Fi/流量、关闭代理或广告拦截，再点“重新加载模型”。`,
+    };
+  }
+  if (/wasm|webassembly|compil|instantiat/i.test(lower)) {
+    return {
+      short: "识别引擎加载失败，可点重试或使用漫游模式",
+      detail: `浏览器无法初始化 WASM 识别引擎（${raw}）。建议使用最新版 Chrome、Edge 或 Safari，并关闭拦截扩展。`,
+    };
+  }
+  if (/webgl|gpu|context|graphics/i.test(lower)) {
+    return {
+      short: "GPU 初始化失败，已尝试兼容模式；仍失败请重试",
+      detail: `图形加速初始化失败（${raw}）。可点“重新加载模型”，页面会优先尝试兼容方式。`,
+    };
+  }
+  if (/404|not found|failed to load resource/i.test(lower)) {
+    return {
+      short: "模型文件未找到，请强制刷新后重试",
+      detail: `模型资源缺失或被旧缓存拦截（${raw}）。请按 Ctrl/⌘+Shift+R 强制刷新，或清除站点数据。`,
+    };
+  }
+  return {
+    short: "手势模型加载失败，可点重试或使用漫游模式",
+    detail: `模型初始化失败（${raw}）。`,
+  };
 }
 
 async function loadHandModel() {
+  if (modelLoading) return modelReady;
+
+  modelLoading = true;
+  modelAttempt += 1;
+  modelReady = new Promise((resolve) => { modelResolve = resolve; });
+  els.modelRetry.classList.remove("is-visible");
+  els.startLabel.textContent = "模型加载中…";
   setStatus("正在准备手势识别…");
+
   const opts = (delegate) => ({
-    baseOptions: { modelAssetPath: "./hand_landmarker.task", delegate },
+    baseOptions: {
+      // 重试时加版本参数，避免手机继续使用中断的旧缓存请求
+      modelAssetPath: `./hand_landmarker.task?v=model-${modelAttempt}`,
+      delegate,
+    },
     numHands: 2,
     runningMode: "VIDEO",
     minHandDetectionConfidence: 0.55,
     minHandPresenceConfidence: 0.55,
     minTrackingConfidence: 0.5,
   });
+
   try {
     // 本地 WASM 目录；自动探测 SIMD 支持并加载对应文件
     const vision = await FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm");
     try {
       handLandmarker = await HandLandmarker.createFromOptions(vision, opts("GPU"));
-    } catch (e) {
-      console.warn("GPU 推理不可用，回退 CPU", e);
+    } catch (gpuError) {
+      console.warn("GPU 推理不可用，回退 CPU", gpuError);
       // GPU 失败后需要重新获取 wasm 文件集，否则 GPU 上下文可能已污染
       const visionCpu = await FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm");
       handLandmarker = await HandLandmarker.createFromOptions(visionCpu, opts("CPU"));
     }
+
     modelOk = true;
     setStatus("手势识别已就绪 · 点击开启摄像头", "ready");
-  } catch (err) {
-    console.error("手势模型加载失败", err);
+    els.startLabel.textContent = "开启摄像头";
+  } catch (error) {
+    console.error("手势模型加载失败", error);
     modelOk = false;
-    setStatus("手势模型加载失败 · 请刷新重试或使用漫游模式", "error");
-    showToast("手势模型加载失败，请刷新页面重试", 4500);
+    handLandmarker = null;
+    const info = describeModelError(error);
+    setStatus(info.short, "error");
+    els.loadStatus.title = info.detail;
+    els.modelRetry.classList.add("is-visible");
+    els.startLabel.textContent = "重新加载模型";
+    showToast(info.detail, 7000);
   } finally {
-    modelResolve?.(modelOk);
+    modelLoading = false;
+    modelResolve(modelOk);
   }
 }
+
+els.modelRetry.addEventListener("click", () => {
+  if (!modelLoading) loadHandModel();
+});
 loadHandModel();
 
 /* ============================================================
@@ -1141,14 +1203,15 @@ function enterExperience(withCamera) {
 async function startCamera() {
   if (stream) { enterExperience(true); startLoop(); return; }
 
-  // 模型未就绪时先等待，而不是静默无响应
+  // 模型未就绪时先等待；若上次失败，则点击摄像头按钮同时触发重试
   if (!handLandmarker) {
+    if (!modelLoading && !modelOk) loadHandModel();
     els.startLabel.textContent = "模型加载中…";
     setStatus("手势模型加载中，请稍候…");
     const ok = await modelReady;
     if (!ok || !handLandmarker) {
-      els.startLabel.textContent = "开启摄像头";
-      showToast("手势模型加载失败，请刷新页面重试", 4500);
+      els.startLabel.textContent = "重新加载模型";
+      showToast("模型仍未加载成功，请点“重新加载模型”或切换网络后重试", 5000);
       return;
     }
   }
@@ -1172,7 +1235,7 @@ async function startCamera() {
     console.error(e);
     showToast("摄像头开启失败：" + (e.message || e.name), 4200);
   }
-  els.startLabel.textContent = "开启摄像头";
+  els.startLabel.textContent = modelOk ? "开启摄像头" : "重新加载模型";
 }
 
 els.startCamera.addEventListener("click", startCamera);
