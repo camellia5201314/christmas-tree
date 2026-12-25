@@ -52,6 +52,13 @@ const els = {
   toast: $("toast"),
   toastText: $("toast-text"),
   toastStar: $("toast-star"),
+  cameraModal: $("camera-modal"),
+  cameraTitle: $("camera-modal-title"),
+  cameraMessage: $("camera-modal-message"),
+  cameraSteps: $("camera-modal-steps"),
+  cameraRetry: $("camera-retry"),
+  cameraRetryLabel: $("camera-retry-label"),
+  cameraModalDemo: $("camera-modal-demo"),
   dedicationName: $("dedication-name"),
   dedicationFoot: $("dedication-foot"),
   dedicationEdit: $("dedication-edit"),
@@ -1138,45 +1145,233 @@ function enterExperience(withCamera) {
   showWelcomeOnce();
 }
 
-async function startCamera() {
-  if (stream) { enterExperience(true); startLoop(); return; }
+function isMobileDevice() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /android|iphone|ipad|ipod|mobile/i.test(ua)
+    || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua));
+}
 
-  // 模型未就绪时先等待，而不是静默无响应
-  if (!handLandmarker) {
-    els.startLabel.textContent = "模型加载中…";
-    setStatus("手势模型加载中，请稍候…");
-    const ok = await modelReady;
-    if (!ok || !handLandmarker) {
-      els.startLabel.textContent = "开启摄像头";
-      showToast("手势模型加载失败，请刷新页面重试", 4500);
-      return;
-    }
+function isInAppBrowser() {
+  return /MicroMessenger|QQ\//i.test(navigator.userAgent || "");
+}
+
+function cameraErrorInfo(err) {
+  const name = err?.name || "";
+  const message = err?.message || "";
+  const mobile = isMobileDevice();
+  const inApp = isInAppBrowser();
+  const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    return {
+      title: "当前页面不能调用摄像头",
+      message: "摄像头只允许在 HTTPS 网站或本机 localhost 中使用。请确认地址以 https:// 开头，并且不是直接双击打开的本地 HTML 文件。",
+      steps: [
+        "复制完整网址，用 Chrome、Edge 或 Safari 打开。",
+        "如果是在微信或 QQ 里打开，请点右上角“···”，选择在系统浏览器中打开。",
+      ],
+    };
   }
 
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    const steps = [];
+    if (isIOS) {
+      steps.push("打开 iPhone“设置 → Safari 浏览器 → 相机”，选择“允许”。");
+      steps.push("回到页面，点地址栏左侧的大小或锁形图标，确认相机权限为允许。");
+      if (inApp) steps.push("微信或 QQ 内置浏览器可能限制摄像头，请改用 Safari 打开本页。");
+    } else if (mobile) {
+      steps.push("在 Chrome 地址栏左侧点锁形或权限图标，把“相机”改为允许。");
+      steps.push("也可以进入手机“设置 → 应用 → 浏览器 → 权限”，打开相机权限。");
+      if (inApp) steps.push("如果当前是微信或 QQ 内置浏览器，请点右上角菜单，改用系统浏览器打开。");
+    } else {
+      steps.push("点击浏览器地址栏左侧的锁形图标，把相机权限改为允许。");
+      steps.push("如果网站设置里相机被阻止，请先移除阻止，再刷新页面。");
+    }
+    return {
+      title: "摄像头权限被拒绝",
+      message: "浏览器没有获得摄像头权限。修改权限后，点下方“重新开启摄像头”。",
+      steps,
+    };
+  }
+
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return {
+      title: "没有检测到摄像头",
+      message: "当前设备或浏览器没有提供可用的摄像头。",
+      steps: [
+        "确认系统设置允许浏览器使用相机。",
+        "如果使用外接摄像头，请检查连接后重试。",
+      ],
+    };
+  }
+
+  if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") {
+    return {
+      title: "摄像头被占用或启动中断",
+      message: "摄像头可能正在被其他应用使用，或当前画面尺寸暂时不被支持。",
+      steps: [
+        "关闭相机、会议、扫码、直播等可能占用摄像头的应用。",
+        "切换一次手机网络或重新进入页面；仍失败时重启手机。",
+        "如果电脑连接了虚拟摄像头，也请先关闭相关软件。",
+      ],
+    };
+  }
+
+  if (name === "OverconstrainedError") {
+    return {
+      title: "摄像头分辨率不支持",
+      message: "当前摄像头不接受最初请求的画面尺寸，页面会继续尝试更低分辨率。",
+      steps: [
+        "等待自动重试；若仍失败，请刷新页面。",
+        "换用最新版 Chrome、Edge 或 Safari。",
+      ],
+    };
+  }
+
+  return {
+    title: "摄像头开启失败",
+    message: message ? `浏览器返回：${message}` : "浏览器没有给出具体原因，请按下面步骤检查后重试。",
+    steps: [
+      "确认网址是 HTTPS，且摄像头权限没有被拒绝。",
+      "手机上优先使用系统浏览器；微信或 QQ 内可尝试“在浏览器打开”。",
+      "关闭其他占用摄像头的应用后再试。",
+    ],
+  };
+}
+
+function showCameraError(err, custom) {
+  const info = custom || cameraErrorInfo(err);
+  els.cameraTitle.textContent = info.title;
+  els.cameraMessage.textContent = info.message;
+  els.cameraSteps.replaceChildren(
+    ...(info.steps || []).map((text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      return li;
+    }),
+  );
+  els.cameraModal.hidden = false;
+  requestAnimationFrame(() => els.cameraModal.classList.add("is-open"));
+}
+
+function hideCameraError() {
+  els.cameraModal.classList.remove("is-open");
+  els.cameraModal.hidden = true;
+}
+
+async function requestCameraStream() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    const error = new Error("camera API unavailable");
+    error.name = "SecurityError";
+    throw error;
+  }
+
+  const attempts = [
+    { video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+    { video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } }, audio: false },
+    { video: { facingMode: "user" }, audio: false },
+    { video: true, audio: false },
+  ];
+
+  let lastError = null;
+  for (let i = 0; i < attempts.length; i += 1) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(attempts[i]);
+    } catch (error) {
+      lastError = error;
+      const stopImmediately = [
+        "NotAllowedError",
+        "PermissionDeniedError",
+        "NotFoundError",
+        "DevicesNotFoundError",
+        "SecurityError",
+      ].includes(error.name);
+      const busyAfterFallback = i >= 1 && [
+        "NotReadableError",
+        "TrackStartError",
+      ].includes(error.name);
+      if (stopImmediately || busyAfterFallback) break;
+    }
+  }
+  throw lastError || new Error("摄像头开启失败");
+}
+
+let cameraStarting = false;
+
+async function startCamera() {
+  if (stream) {
+    hideCameraError();
+    enterExperience(true);
+    startLoop();
+    return;
+  }
+  if (cameraStarting) return;
+
+  cameraStarting = true;
   els.startLabel.textContent = "正在开启…";
+  els.cameraRetry.disabled = true;
+  els.cameraModalDemo.disabled = true;
+  els.cameraRetryLabel.textContent = "正在开启…";
+  setStatus("正在开启摄像头…");
+
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-      audio: false,
-    });
+    // 模型未就绪时先等待，而不是静默无响应
+    if (!handLandmarker) {
+      setStatus("手势模型加载中，请稍候…");
+      const ok = await modelReady;
+      if (!ok || !handLandmarker) {
+        showCameraError(null, {
+          title: "手势模型还没有加载完成",
+          message: "摄像头权限可能正常，但识别模型加载失败。可以重试，或先进入漫游模式。",
+          steps: [
+            "检查网络连接后刷新页面；模型文件约 7.5MB，首次加载需要一点时间。",
+            "如果仍失败，请使用最新版 Chrome、Edge 或 Safari。",
+          ],
+        });
+        return;
+      }
+    }
+
+    stream = await requestCameraStream();
     els.webcam.srcObject = stream;
     await els.webcam.play();
+
     els.overlay.width = els.webcam.videoWidth || 1280;
     els.overlay.height = els.webcam.videoHeight || 720;
     els.webcam.classList.add("is-playing");
     lastVideoTime = -1;
+    hideCameraError();
     enterExperience(true);
     startLoop();
+    setStatus("手势识别已就绪", "ready");
     showToast("摄像头已开启 · 试试握拳与张开 ✦", 3600);
-  } catch (e) {
-    console.error(e);
-    showToast("摄像头开启失败：" + (e.message || e.name), 4200);
+  } catch (error) {
+    console.error("摄像头开启失败", error);
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+      stream = null;
+    }
+    els.webcam.classList.remove("is-playing");
+    showCameraError(error);
+  } finally {
+    cameraStarting = false;
+    els.startLabel.textContent = "开启摄像头";
+    els.cameraRetry.disabled = false;
+    els.cameraModalDemo.disabled = false;
+    els.cameraRetryLabel.textContent = "重新开启摄像头";
   }
-  els.startLabel.textContent = "开启摄像头";
 }
 
 els.startCamera.addEventListener("click", startCamera);
+els.cameraRetry.addEventListener("click", startCamera);
+els.cameraModalDemo.addEventListener("click", () => {
+  hideCameraError();
+  enterExperience(false);
+  showToast("漫游模式 · 拖拽旋转，滚轮缩放，也可上传照片", 4200);
+});
 els.startDemo.addEventListener("click", () => {
+  hideCameraError();
   enterExperience(false);
   showToast("漫游模式 · 拖拽旋转，滚轮缩放，也可上传照片", 4200);
 });
